@@ -2,6 +2,7 @@ import json
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from decimal import Decimal, InvalidOperation, localcontext
 
 import numpy as np
 
@@ -73,6 +74,33 @@ def extract_code_from_string(solution_str):
     return "\n".join(code_blocks).strip()
 
 
+def _numbers_within_tolerance(actual_token: str, expected_token: str, tolerance: float) -> tuple[bool, str] | None:
+    """
+    Compare two numeric tokens exactly, so the tolerance is applied to their real difference.
+
+    Converting with ``float`` first keeps only about 15 significant digits. Two different integers above 2**53, or two
+    long strings of digits that differ in their last place, would then compare as equal. ``Decimal`` keeps every digit.
+
+    Returns:
+        ``None`` if either token is not a number. Otherwise a tuple of whether the numbers are within ``tolerance``
+        of each other, and the difference as text (for the debug output).
+    """
+    try:
+        actual_num = Decimal(actual_token)
+        expected_num = Decimal(expected_token)
+    except InvalidOperation:
+        return None
+    if not (actual_num.is_finite() and expected_num.is_finite()):
+        # nan and inf only match themselves, which the exact string comparison has already handled
+        return False, "non-finite"
+    with localcontext() as ctx:
+        # enough digits for the difference of the two numbers to be exact
+        ctx.prec = max(28, len(actual_token) + len(expected_token))
+        diff = abs(actual_num - expected_num)
+        # go through repr so that 1e-6 means 0.000001, not the binary float just below it
+        return diff <= Decimal(repr(tolerance)), str(diff)
+
+
 def fuzzy_equal(actual: str, expected: str, tolerance: float = 1e-6, verbose=False) -> bool:
     """
     Compare two outputs line by line and element by element for approximate equality.
@@ -140,19 +168,14 @@ def fuzzy_equal(actual: str, expected: str, tolerance: float = 1e-6, verbose=Fal
                     return False
 
             # Try numeric comparison
-            try:
-                actual_num = float(actual_token)
-                expected_num = float(expected_token)
-                diff = abs(actual_num - expected_num)
-
-                if diff <= tolerance:
-                    fuzzy_match_reasons.append(f"Line {i + 1}, Token {j + 1}: Numeric match '{actual_token}' ≈ '{expected_token}' (diff: {diff})")
-                    continue
-                else:
-                    return False
-            except ValueError:
+            numeric_match = _numbers_within_tolerance(actual_token, expected_token, tolerance)
+            if numeric_match is None:
                 # Not numeric values
                 return False
+            is_close, diff = numeric_match
+            if not is_close:
+                return False
+            fuzzy_match_reasons.append(f"Line {i + 1}, Token {j + 1}: Numeric match '{actual_token}' ≈ '{expected_token}' (diff: {diff})")
 
     # Output fuzzy match information if any occurred
     if fuzzy_match_reasons and verbose:
