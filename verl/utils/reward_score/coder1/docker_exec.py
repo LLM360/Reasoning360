@@ -49,7 +49,7 @@ def code_exec_docker(code, stdin: str = None, timeout=_DEFAULT_TIMEOUT_SECONDS):
         else:
             if tmpdir is None:
                 tmpdir = tempfile.TemporaryDirectory()
-                container_kwargs["volumes"][stdin_path.parent] = {"bind": "/tmp"}
+                container_kwargs["volumes"] = {tmpdir.name: {"bind": "/tmp"}}
 
             stdin_path = Path(tmpdir.name) / "stdin.txt"
             stdin_path.write_text(stdin)
